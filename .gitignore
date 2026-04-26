@@ -1,0 +1,22 @@
+# Runtime state and logs — never commit
+outbox/
+*.log
+stdout-trace.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local secrets — token lives in voice-agent/.env, not here
+.env
+.env.local
