@@ -1,5 +1,5 @@
 {
   "name": "voice",
   "description": "Voice channel for Claude Code — voice-agent bridge (Phase A+B+C: voice in, TTS out, Agent/CLI toggle).",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

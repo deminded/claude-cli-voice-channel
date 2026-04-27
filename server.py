@@ -33,13 +33,44 @@ LOG_FILE = PLUGIN_DIR / "server.log"
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 8910
 
-# Claude Code MCP launches the plugin with a clean env, so VOICE_AGENT_ACCESS_TOKEN
-# from voice-agent/.env never reaches us. Load it explicitly from the same file
-# voice-agent uses — keeps the token in one place.
-load_dotenv("/home/claude-user/voice-agent/.env", override=False)
+# Claude Code MCP launches the plugin with a clean env, so secrets from a
+# .env file never reach us via the parent environment. Load explicitly. The
+# path is taken from VOICE_AGENT_ENV_PATH if set, otherwise probed from a
+# couple of conventional locations — keeping all tokens in one file.
+def _resolve_env_path() -> str:
+    explicit = os.environ.get("VOICE_AGENT_ENV_PATH", "").strip()
+    if explicit:
+        return explicit
+    for candidate in [
+        PLUGIN_DIR / ".env",
+        PLUGIN_DIR.parent / "voice-agent" / ".env",
+        Path.home() / "voice-agent" / ".env",
+    ]:
+        if candidate.is_file():
+            return str(candidate)
+    return str(PLUGIN_DIR / ".env")  # nominal default; fine if missing
+
+
+_ENV_FILE = _resolve_env_path()
+load_dotenv(_ENV_FILE, override=False)
 
 VOICE_AGENT_URL = "http://127.0.0.1:8765/say"
-VOICE_AGENT_TOKEN = os.environ.get("VOICE_AGENT_ACCESS_TOKEN", "").strip()
+
+
+def _current_voice_agent_token() -> str:
+    """Re-read the access token on every call so a rotated .env takes effect
+    without a Claude Code restart. The cost (one file read per reply) is
+    negligible compared to the TTS round-trip and avoids a stale-token failure
+    mode the operator hit during the first key rotation."""
+    load_dotenv(_ENV_FILE, override=True)
+    return os.environ.get("VOICE_AGENT_ACCESS_TOKEN", "").strip()
+
+
+def _current_intake_secret() -> str:
+    """Shared secret expected from clients posting to /utterance. When unset,
+    intake stays open (legacy behaviour) and a warning is logged at boot."""
+    load_dotenv(_ENV_FILE, override=True)
+    return os.environ.get("VOICE_INTAKE_SECRET", "").strip()
 
 
 def file_log(msg: str) -> None:
@@ -104,6 +135,16 @@ async def send_channel_notification(session, utterance_id: str, user: str, text:
 
 # aiohttp request handler — receives POSTs from voice-agent or test scripts
 async def handle_utterance(request: web.Request) -> web.Response:
+    # /utterance writes directly into the active Claude Code session; without
+    # a shared secret any local process can inject prompts. We compare in
+    # constant time to avoid a timing oracle on the secret value.
+    expected = _current_intake_secret()
+    if expected:
+        import hmac
+        provided = request.headers.get("X-Voice-Intake-Secret", "")
+        if not hmac.compare_digest(provided, expected):
+            return web.Response(status=401, text="unauthorized")
+
     try:
         body = await request.json()
     except Exception as e:
@@ -139,7 +180,13 @@ async def run_http_server() -> None:
     await runner.setup()
     site = web.TCPSite(runner, HTTP_HOST, HTTP_PORT)
     await site.start()
-    log(f"HTTP intake listening on {HTTP_HOST}:{HTTP_PORT}")
+    if _current_intake_secret():
+        log(f"HTTP intake listening on {HTTP_HOST}:{HTTP_PORT} (auth: VOICE_INTAKE_SECRET)")
+    else:
+        log(
+            f"HTTP intake listening on {HTTP_HOST}:{HTTP_PORT} (UNAUTHENTICATED — "
+            f"set VOICE_INTAKE_SECRET in {_ENV_FILE} to require X-Voice-Intake-Secret)"
+        )
     # Run forever (cancelled by task group on shutdown)
     await asyncio.Event().wait()
 
@@ -191,9 +238,10 @@ def make_server() -> Server:
         # text is already persisted in outbox so nothing is lost.
         try:
             headers = {}
-            if VOICE_AGENT_TOKEN:
+            token = _current_voice_agent_token()
+            if token:
                 # voice-agent middleware checks X-Voice-Access-Token (not Bearer)
-                headers["X-Voice-Access-Token"] = VOICE_AGENT_TOKEN
+                headers["X-Voice-Access-Token"] = token
             async with httpx.AsyncClient(timeout=5.0) as client:
                 r = await client.post(
                     VOICE_AGENT_URL,
