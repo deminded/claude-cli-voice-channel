@@ -63,3 +63,25 @@ async def test_correct_header_accepted(monkeypatch):
     # No active session in test env -> handler queues with 200; the auth
     # check must have passed.
     assert resp.status == 200
+
+
+@pytest.mark.asyncio
+async def test_utterance_id_with_path_traversal_rejected(monkeypatch):
+    """Slashes / dots / non-ASCII garbage must not flow into outbox/ filenames."""
+    monkeypatch.setattr(server, "_current_intake_secret", lambda: "")
+    monkeypatch.setattr(server, "_active_session", None)
+    body = {
+        "text": "ping",
+        "user": "voice",
+        "utterance_id": "../../etc/passwd",  # would escape outbox if not sanitised
+    }
+    resp = await server.handle_utterance(_StubRequest(body=body))
+    assert resp.status == 200
+    # Server must have replaced the bad value with a safe utt-* prefix.
+    # Inspect the JSON body of the response — the queued status path doesn't
+    # echo utterance_id, but the success path does. We don't have an active
+    # session in tests, so we instead verify _safe_utterance_id directly.
+    assert server._safe_utterance_id("../../etc/passwd", prefix="utt").startswith("utt-")
+    assert server._safe_utterance_id("ok-id_42.v1", prefix="utt") == "ok-id_42.v1"
+    assert server._safe_utterance_id("", prefix="utt").startswith("utt-")
+    assert server._safe_utterance_id("a" * 200, prefix="utt").startswith("utt-")

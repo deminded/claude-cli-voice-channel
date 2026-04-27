@@ -9,6 +9,7 @@ so Claude can acknowledge or respond to utterances.
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -29,6 +30,19 @@ PLUGIN_DIR = Path(__file__).parent
 OUTBOX_DIR = PLUGIN_DIR / "outbox"
 OUTBOX_DIR.mkdir(exist_ok=True)
 LOG_FILE = PLUGIN_DIR / "server.log"
+
+# utterance_id flows from HTTP request bodies and tool arguments straight
+# into filenames in outbox/ and into log strings. Restrict to a tight charset
+# so a hostile value can't escape the outbox directory or break log parsers.
+_UTTERANCE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def _safe_utterance_id(raw: str | None, *, prefix: str) -> str:
+    """Return raw if it matches _UTTERANCE_ID_RE, else a fresh server-generated id.
+    Never raises — keeps the intake path always responsive."""
+    if raw and _UTTERANCE_ID_RE.match(raw):
+        return raw
+    return f"{prefix}-{int(time.time() * 1000)}"
 
 HTTP_HOST = "127.0.0.1"
 HTTP_PORT = 8910
@@ -152,7 +166,7 @@ async def handle_utterance(request: web.Request) -> web.Response:
 
     text = body.get("text", "").strip()
     user = body.get("user", "voice")
-    utterance_id = body.get("utterance_id", f"utt-{int(time.time()*1000)}")
+    utterance_id = _safe_utterance_id(body.get("utterance_id"), prefix="utt")
 
     if not text:
         return web.Response(status=400, text="text required")
@@ -224,7 +238,7 @@ def make_server() -> Server:
             return [types.TextContent(type="text", text=f"unknown tool: {name}")]
 
         text = arguments.get("text", "").strip()
-        utterance_id = arguments.get("utterance_id") or f"reply-{int(time.time()*1000)}"
+        utterance_id = _safe_utterance_id(arguments.get("utterance_id"), prefix="reply")
 
         if not text:
             return [types.TextContent(type="text", text="error: text required")]
