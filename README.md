@@ -104,7 +104,13 @@ running the plugin. The risks worth knowing:
   hint, which is a *style* directive, not a security boundary.
 - Replies are written to `outbox/` for inspection. If you point a
   multi-user system at the same outbox, treat its contents as
-  attacker-controlled.
+  attacker-controlled. Files are written 0600 by the plugin.
+- Echo-loop: anything Claude says is spoken by the voice-agent and may
+  re-enter the agent's STT through the room mic if the operator listens
+  on a speaker. The voice-agent has its own state machine that mutes
+  the mic while the agent speaks (see `voice-agent/client/web/lk.html`),
+  but a misconfigured AEC or shared-room setup can re-amplify TTS as
+  STT and create a loop. Use headphones for sensitive conversations.
 
 ## Test
 

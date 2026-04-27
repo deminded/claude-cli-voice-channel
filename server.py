@@ -29,6 +29,12 @@ from mcp.types import JSONRPCMessage, JSONRPCNotification
 PLUGIN_DIR = Path(__file__).parent
 OUTBOX_DIR = PLUGIN_DIR / "outbox"
 OUTBOX_DIR.mkdir(exist_ok=True)
+# Reply text is for the operator only — keep the directory and its contents
+# private (default umask leaves it 0775, group/world-readable).
+try:
+    os.chmod(OUTBOX_DIR, 0o700)
+except OSError:
+    pass
 LOG_FILE = PLUGIN_DIR / "server.log"
 
 # utterance_id flows from HTTP request bodies and tool arguments straight
@@ -90,8 +96,14 @@ def _current_intake_secret() -> str:
 def file_log(msg: str) -> None:
     """Persistent file log — survives stdio detachment."""
     try:
+        first = not LOG_FILE.exists()
         with open(LOG_FILE, "a", encoding="utf-8") as f:
             f.write(f"{datetime.now(timezone.utc).isoformat()} {msg}\n")
+        if first:
+            try:
+                os.chmod(LOG_FILE, 0o600)
+            except OSError:
+                pass
     except Exception:
         pass
 
@@ -246,6 +258,10 @@ def make_server() -> Server:
         ts = int(time.time() * 1000)
         outfile = OUTBOX_DIR / f"{ts}-{utterance_id}.txt"
         outfile.write_text(text, encoding="utf-8")
+        try:
+            os.chmod(outfile, 0o600)
+        except OSError:
+            pass
         log(f"reply written: {outfile}")
 
         # Phase B: forward to voice-agent for TTS. Errors are non-fatal —
@@ -288,6 +304,10 @@ async def main() -> None:
         def __init__(self, original, log_path):
             self._orig = original
             self._log = open(log_path, "ab", buffering=0)
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
 
         def write(self, data):
             try:
