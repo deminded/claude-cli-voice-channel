@@ -4,7 +4,7 @@ Voice channel for Claude Code — talk to your CLI session from a browser, hear 
 
 A Model Context Protocol (MCP) plugin that bridges a LiveKit-based voice agent (separate process) into a Claude Code session as a `<channel source="plugin:voice:voice">…</channel>` block. Voice in → STT → injected into Claude Code. Reply out → TTS in the browser room.
 
-This plugin is the *Claude Code side* of the bridge. It pairs with a voice-agent that runs the STT/LLM/TTS pipeline (the reference implementation uses LiveKit + SaluteSpeech, but the wire protocol is provider-agnostic).
+This plugin is the *Claude Code side* of the bridge. It pairs with a voice-agent that runs the STT/LLM/TTS pipeline. The reference implementation lives at [`deminded/voice-agent`](https://github.com/deminded/voice-agent) (LiveKit + SaluteSpeech / Yandex SpeechKit / ElevenLabs), but the wire protocol is provider-agnostic — any process that POSTs transcripts to `/utterance` and accepts TTS payloads on `/say` works.
 
 ## Status
 
